@@ -82,4 +82,32 @@ class GlyphConsistencyTest {
         assertNull(crop(floatArrayOf(.430f, .4660f, .510f, .4890f)).let { (w, h, px) -> CursorCell.box(w, h, px) })
         assertNull(crop(ht1).let { (w, h, px) -> CursorCell.box(w, h, px) })
     }
+
+    /** The app's crop for an OCR box (half a digit height each side, a quarter above and below). */
+    private fun appCrop(b: FloatArray, text: String): String? {
+        val image = ImageIO.read(File("src/androidTest/assets/pbfive1130/pbi02_104143.jpg"))
+        val digitPx = (b[3] - b[1]) * image.height
+        val l = (b[0] * image.width - digitPx * .5f).toInt(); val r = (b[2] * image.width + digitPx * .5f).toInt()
+        val t = (b[1] * image.height - digitPx * .25f).toInt(); val bt = (b[3] * image.height + digitPx * .25f).toInt()
+        val px = IntArray((r - l) * (bt - t)); image.getRGB(l, t, r - l, bt - t, px, 0, r - l)
+        return GlyphConsistency.correct(r - l, bt - t, px, text)
+    }
+
+    @Test
+    fun twoLikeTheCellsZerosIsZeroWithoutASlash() {
+        // HT3 000.0 read 200.9 → 200.0 on a re-encoded copy: the "2" matches the cell's 0s at 0.89, slash only 0.40.
+        assertEquals("000.0", appCrop(floatArrayOf(.3007f, .5517f, .3511f, .5622f), "200.0"))
+        assertEquals("000.0", appCrop(floatArrayOf(.2290f, .5520f, .2803f, .5620f), "200.0")) // HT4, slash 0.34
+    }
+
+    @Test
+    fun realTwosThreesAndSixesBesideZerosStay() {
+        // Real digits next to 0s on the same screen resemble those 0s at 0.72 at most.
+        assertNull(appCrop(floatArrayOf(.4453f, .5530f, .4967f, .5645f), "020.0")) // HT1
+        assertNull(appCrop(floatArrayOf(.1967f, .4115f, .2490f, .4245f), "022.0")) // IF4
+        assertNull(appCrop(floatArrayOf(.2693f, .4115f, .3207f, .4245f), "032.0")) // IF3
+        assertNull(appCrop(floatArrayOf(.3417f, .4115f, .3930f, .4245f), "042.0")) // IF2
+        assertNull(appCrop(floatArrayOf(.1660f, .4437f, .1980f, .4532f), "032")) // IP5
+        assertNull(appCrop(floatArrayOf(.2389f, .4442f, .2693f, .4536f), "036")) // IP4
+    }
 }

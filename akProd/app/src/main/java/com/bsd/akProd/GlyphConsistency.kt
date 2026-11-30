@@ -22,6 +22,13 @@ object GlyphConsistency {
     internal const val MIN_SLASH = .45f
 
     /**
+     * A 2/3/6 this like the cell's 0s is a 0 without the slash: a real 2 has a diagonal stroke of its own (0.55–1.0), so the
+     * slash does not tell it from a 0, the likeness does. PBI-IMM-02 HT3/HT2/HT4 000.0 read as 200.0: 0.88–0.90 with
+     * slash 0.34–0.53; real 2/3/6 next to 0s on the same screen (020.0, 022.0, 032.0, 042.0, 032, 036): 0.72 at most.
+     */
+    internal const val STRONG_ZERO_MATCH = .85f
+
+    /**
      * [text] with each 2/3/6 that is a 0 by its glyph turned into 0, or null when nothing changes or the glyphs
      * cannot be matched one-to-one with the digits. [pixels] is the value's crop: lit LCD digits on a darker screen.
      */
@@ -32,12 +39,15 @@ object GlyphConsistency {
      */
     internal const val SHAPE_MATCH = .10f
 
+    /** Diagnostic for tests. */
+    internal var trace: StringBuilder? = null
+
     fun correct(width: Int, height: Int, pixels: IntArray, text: String): String? {
         val raw = text.trim()
         if (!raw.matches(Regex("[0-9]+(?:\\.[0-9]+)?")) || '0' !in raw || raw.none { it in SUSPECT || it == '8' }) return null
         val positions = raw.indices.filter { raw[it] != '.' }
-        val grids = glyphs(width, height, pixels, positions.size) ?: return null
-        val shapes = MiraconEightGlyph.shapes(width, height, pixels, raw) ?: return null
+        val grids = glyphs(width, height, pixels, positions.size) ?: return null.also { trace?.append("no grids\n") }
+        val shapes = MiraconEightGlyph.shapes(width, height, pixels, raw) ?: return null.also { trace?.append("no shapes\n") }
         val digit = positions.map { raw[it] }
         val chars = raw.toCharArray()
         for (i in grids.indices) {
@@ -47,6 +57,7 @@ object GlyphConsistency {
             val other = grids.indices.filter { it != i && digit[it] != '0' && digit[it] !in SUSPECT && digit[it] != '8' }
                 .maxOfOrNull { similarity(grids[i], grids[it]) } ?: 0f
             val shape = shapes[positions[i]] ?: continue
+            trace?.append("glyph $i '${digit[i]}' zero=%.2f other=%.2f diag=%.2f bar=%.2f\n".format(zero, other, shape.diagonal, shape.bar))
             if (zero < MIN_ZERO_MATCH || zero - other < LEAD) continue
             // An 8 must match every 0 of the cell, and each of those must clearly show its slash: a single faint 0
             // (PBI 계량 S1 108.0, the 0 after the point at slash 0.11) is no reference, and a real 8 matched it.
@@ -54,7 +65,7 @@ object GlyphConsistency {
                 val zs = shapes[positions[z]] ?: return@all false
                 zs.diagonal >= MiraconEightGlyph.MIN_ZERO_DIAGONAL &&
                     kotlin.math.abs(shape.diagonal - zs.diagonal) <= SHAPE_MATCH && kotlin.math.abs(shape.bar - zs.bar) <= SHAPE_MATCH
-            } else shape.diagonal >= MIN_SLASH
+            } else shape.diagonal >= MIN_SLASH || zero >= STRONG_ZERO_MATCH
             if (isZero) chars[positions[i]] = '0'
         }
         return String(chars).takeIf { it != raw }

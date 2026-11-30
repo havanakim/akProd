@@ -46,6 +46,92 @@ object ColorZeroGlyph {
         return correct(sw, sh, sub, "8") == "0"
     }
 
+
+    /**
+     * A "0.0" time or position cell (empty 보압 stages) is often skipped by ML Kit, or read once as 8.8. Inside the cell
+     * (borders trimmed) it is accepted only when exactly two digit-sized glyphs are found and both are verified dotted
+     * zeros at every threshold; any other number shows a different glyph count or a non-zero glyph.
+     */
+    fun zeroPointZero(image: android.graphics.Bitmap, cell: android.graphics.RectF): Boolean {
+        val x = ((cell.left + cell.width() * .06f) * image.width).toInt().coerceIn(0, image.width - 1)
+        val y = ((cell.top + cell.height() * .10f) * image.height).toInt().coerceIn(0, image.height - 1)
+        val endX = ((cell.right - cell.width() * .06f) * image.width).toInt().coerceIn(x + 1, image.width)
+        val endY = ((cell.bottom - cell.height() * .10f) * image.height).toInt().coerceIn(y + 1, image.height)
+        val w = endX - x; val h = endY - y
+        if (w < 12 || h < 10) return false
+        val pixels = IntArray(w * h)
+        image.getPixels(pixels, 0, w, x, y, w, h)
+        return zeroPointZero(w, h, pixels)
+    }
+
+    /**
+     * The cell frame and panel stripes would be taken for glyphs, so first find the digit-shaped dark components
+     * (as [locateGlyph]); there must be exactly two of like size, side by side with room for the point between them.
+     * Only their box is then judged, and both must be dotted zeros.
+     */
+    /** Diagnostic for tests. */
+    internal var trace: StringBuilder? = null
+
+    fun zeroPointZero(w: Int, h: Int, pixels: IntArray): Boolean {
+        val gray = IntArray(pixels.size) { i ->
+            val c = pixels[i]; ((c shr 16 and 255) * 299 + (c shr 8 and 255) * 587 + (c and 255) * 114) / 1000
+        }
+        val sorted = gray.sorted()
+        val median = sorted[sorted.size / 2]; val darkest = sorted[sorted.size / 200]
+        if (median - darkest < 30) return false
+        val cut = darkest + (median - darkest) * 45 / 100
+        val dark = BooleanArray(gray.size) { gray[it] <= cut }
+        val borderRow = BooleanArray(h) { y -> (0 until w).count { dark[y * w + it] } > w / 2 }
+        val borderCol = BooleanArray(w) { x -> (0 until h).count { dark[it * w + x] } > h * 9 / 10 }
+        val ink = BooleanArray(gray.size) { dark[it] && !borderRow[it / w] && !borderCol[it % w] }
+        val seen = BooleanArray(ink.size); val queue = IntArray(ink.size)
+        val digits = mutableListOf<Box>()
+        for (seed in ink.indices) {
+            if (!ink[seed] || seen[seed]) continue
+            var head = 0; var tail = 1; queue[0] = seed; seen[seed] = true
+            var l = w; var r = -1; var t = h; var b = -1
+            while (head < tail) {
+                val i = queue[head++]; val px = i % w; val py = i / w
+                l = minOf(l, px); r = maxOf(r, px); t = minOf(t, py); b = maxOf(b, py)
+                for (dy in -1..1) for (dx in -1..1) {
+                    val nx = px + dx; val ny = py + dy
+                    if (nx !in 0 until w || ny !in 0 until h) continue
+                    val n = ny * w + nx
+                    if (ink[n] && !seen[n]) { seen[n] = true; queue[tail++] = n }
+                }
+            }
+            val bh = b - t + 1; val bw = r - l + 1
+            // A digit: glyph height, digit proportions, clear of the crop edge (frame pieces touch it).
+            if (bh >= h / 4 && bh <= h * 9 / 10 && bw.toFloat() / bh in .3f..1f && l > 0 && r < w - 1 && t > 0 && b < h - 1)
+                digits.add(Box(l, r, t, b))
+        }
+        // The font has a drop shadow: a glyph and its offset shadow are two overlapping components, one digit.
+        val merged = mutableListOf<Box>()
+        digits.sortedBy { it.left }.forEach { d ->
+            val last = merged.lastOrNull()
+            val overlap = if (last == null) 0 else minOf(last.right, d.right) - maxOf(last.left, d.left) + 1
+            if (last != null && overlap > minOf(last.right - last.left, d.right - d.left) / 2)
+                merged[merged.size - 1] = Box(minOf(last.left, d.left), maxOf(last.right, d.right), minOf(last.top, d.top), maxOf(last.bottom, d.bottom))
+            else merged.add(d)
+        }
+        trace?.append("digits=$merged h=$h cut=$cut median=$median darkest=$darkest\n")
+        if (merged.size != 2) return false
+
+        val (a, c) = merged
+        val ha = a.bottom - a.top + 1; val hc = c.bottom - c.top + 1
+        val wa = a.right - a.left + 1; val wc = c.right - c.left + 1
+        if (kotlin.math.abs(ha - hc) > maxOf(ha, hc) * .15f || kotlin.math.abs(wa - wc) > maxOf(wa, wc) * .25f) return false
+        if (kotlin.math.abs(a.top - c.top) > ha * .15f) return false
+        val gap = c.left - a.right - 1
+        if (gap < wa * .6f || gap > wa * 2.5f) return false
+        val pad = maxOf(2, ha / 5)
+        val x0 = (a.left - pad).coerceAtLeast(0); val x1 = (c.right + pad).coerceAtMost(w - 1)
+        val y0 = (minOf(a.top, c.top) - pad).coerceAtLeast(0); val y1 = (maxOf(a.bottom, c.bottom) + pad).coerceAtMost(h - 1)
+        val sw = x1 - x0 + 1; val sh = y1 - y0 + 1
+        val sub = IntArray(sw * sh) { i -> pixels[(y0 + i / sw) * w + x0 + i % sw] }
+        return correct(sw, sh, sub, "8.8") == "0.0"
+    }
+
     /** The single glyph inside a cell crop, with a margin: width, height and its pixels. */
     internal fun locateGlyph(w: Int, h: Int, pixels: IntArray): Triple<Int, Int, IntArray>? {
         val gray = IntArray(pixels.size) { i ->

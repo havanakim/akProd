@@ -182,6 +182,16 @@ object ColoredHmiOcr {
                             verified.getOrPut(key) { linkedSetOf() }.add("0"); regions[key]=cellRoi
                             log.append("$key lone-dotted-zero\n")
                         }
+                        // A "0.0" time/position (empty 보압 stage) read not at all or only as 0 once: accepted from the
+                        // verified shape of its two dotted zeros; any other reading of the cell leaves it to the votes.
+                        if(choice(key)==null && stageRows[index] in setOf("TIME","POSITION") && votes[key].orEmpty().keys.all { it=="0" }) {
+                            val zero=ColorZeroGlyph.zeroPointZero(image,cellRoi)
+                            log.append("$key zero-point-zero=$zero cell=${cellRoi.toShortString()}\n")
+                            if(zero) {
+                                votes.getOrPut(key) { linkedMapOf() }["0"]=2
+                                verified.getOrPut(key) { linkedSetOf() }.add("0"); regions[key]=cellRoi
+                            }
+                        }
                     } finally { large.recycle(); cell.recycle(); if(rawCell!==cell) rawCell.recycle() }
                 }
                 stageRows.forEach { row -> val key="${stage}_$row"; choice(key)?.let { values[key]=it; if(it in uncertain[key].orEmpty() && it !in verified[key].orEmpty()) review.add(key) } }

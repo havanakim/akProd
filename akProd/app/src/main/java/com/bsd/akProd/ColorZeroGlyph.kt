@@ -101,21 +101,27 @@ object ColorZeroGlyph {
                 }
             }
             val bh = b - t + 1; val bw = r - l + 1
-            // A digit: glyph height, digit proportions, clear of the crop edge (frame pieces touch it).
-            if (bh >= h / 4 && bh <= h * 9 / 10 && bw.toFloat() / bh in .3f..1f && l > 0 && r < w - 1 && t > 0 && b < h - 1)
+            // A glyph piece: an upright stroke or whole glyph clear of the crop edge (frame pieces touch it).
+            if (bh >= h / 8 && bh <= h * 9 / 10 && bw <= bh && l > 0 && r < w - 1 && t > 0 && b < h - 1)
                 digits.add(Box(l, r, t, b))
         }
-        // The font has a drop shadow: a glyph and its offset shadow are two overlapping components, one digit.
-        val merged = mutableListOf<Box>()
+        // One digit may come as several pieces: the glyph and its offset drop shadow, or (blurred photo, caps too
+        // faint) its two walls. Pieces side by side at the same height, closer than a third of their height, join.
+        val joined = mutableListOf<Box>()
         digits.sortedBy { it.left }.forEach { d ->
-            val last = merged.lastOrNull()
-            val overlap = if (last == null) 0 else minOf(last.right, d.right) - maxOf(last.left, d.left) + 1
-            if (last != null && overlap > minOf(last.right - last.left, d.right - d.left) / 2)
-                merged[merged.size - 1] = Box(minOf(last.left, d.left), maxOf(last.right, d.right), minOf(last.top, d.top), maxOf(last.bottom, d.bottom))
-            else merged.add(d)
+            val last = joined.lastOrNull()
+            val height = if (last == null) 0 else maxOf(last.bottom - last.top, d.bottom - d.top) + 1
+            val vertical = if (last == null) 0 else minOf(last.bottom, d.bottom) - maxOf(last.top, d.top) + 1
+            if (last != null && d.left - last.right - 1 <= height * .3f && vertical > minOf(last.bottom - last.top, d.bottom - d.top) / 2)
+                joined[joined.size - 1] = Box(minOf(last.left, d.left), maxOf(last.right, d.right), minOf(last.top, d.top), maxOf(last.bottom, d.bottom))
+            else joined.add(d)
         }
+        // Every glyph-tall group counts, so a third digit that does not look like one (30.0 with a broken 3) still
+        // makes the cell something other than 0.0.
+        val tallest = joined.maxOfOrNull { it.bottom - it.top + 1 } ?: return false
+        val merged = joined.filter { it.bottom - it.top + 1 >= maxOf(h / 5, tallest * 7 / 10) }
         trace?.append("digits=$merged h=$h cut=$cut median=$median darkest=$darkest\n")
-        if (merged.size != 2) return false
+        if (merged.size != 2 || merged.any { (it.right - it.left + 1).toFloat() / (it.bottom - it.top + 1) !in .3f..1f }) return false
 
         val (a, c) = merged
         val ha = a.bottom - a.top + 1; val hc = c.bottom - c.top + 1

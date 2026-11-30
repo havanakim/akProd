@@ -570,6 +570,33 @@ class Cp14Activity : AppCompatActivity() {
                 ocr.run(latin, korean, alive = { !isDestroyed && !ocr.wrongPage })
                 photo.ocr += ocr.log.toString()
                 if (isDestroyed) return@launch
+                // PB 사출: a photo of the HYUNDAI 온도 설정 screen (no table cells) fills the journal's 사출부 온도 with
+                // the 현재 온도 of NH, H4~H1.
+                if (pbMenu && ocr.candidates.isEmpty() && manualFields().any { it.key == "NH" }) {
+                    val temperature = TemperatureOcr(image)
+                    val read = temperature.read(latin)
+                    photo.ocr += temperature.log.toString()
+                    if (isDestroyed) return@launch
+                    if (read.isNotEmpty()) {
+                        read.forEach { (key, value) ->
+                            val input = fields[key] ?: return@forEach
+                            val current = input.text.toString().trim()
+                            if (current.isBlank()) {
+                                input.setText(value)
+                                input.error = "온도 설정 화면의 현재 온도입니다. 사진과 확인하세요."
+                            } else if (Cp14TableReader.number(current) != value) {
+                                input.error = "온도 사진의 현재 온도 $value 와 다릅니다. 직접 확인하세요."
+                            }
+                        }
+                        confirmed.isChecked = false
+                        status.text = "온도 설정 화면 · 현재 온도 " +
+                            TemperatureReader.keys.filter { it in read }.joinToString(" · ") { "$it ${read.getValue(it)}" } +
+                            " → 사출부 온도에 넣었습니다. 사진 ${photos.size}장."
+                        val missing = TemperatureReader.keys.filter { it !in read }
+                        if (missing.isNotEmpty()) status.append("\n읽지 못한 칸: ${missing.joinToString()} (직접 입력하세요)")
+                        return@launch
+                    }
+                }
                 if (ocr.wrongPage) {
                     // The PB 계량/배압 menu calls the S5~S1 metering screen PB_METERING.
                     val other = ocr.suggestedPage?.let {
@@ -639,6 +666,16 @@ class Cp14Activity : AppCompatActivity() {
                 status.text =
                     "이번 사진 ${ocr.candidates.size}개 인식 · 사진 ${photos.size}장 · " + count + "/" + activeLabels().size + "개 확인. 빈칸과 소수점을 확인하세요."
                 if (ocr.notices.isNotEmpty()) status.append("\n" + ocr.notices.joinToString("\n"))
+                // A value under the HMI cursor (inverted box) that stayed blank is read best from a photo with the
+                // cursor elsewhere: say so on the field and in the status, so another photo is added rather than a guess.
+                val blankCursor = ocr.cursorCells.filter { it in activeLabels() && fields[it]?.text.isNullOrBlank() }
+                if (blankCursor.isNotEmpty()) {
+                    val names = blankCursor.map { activeLabels().getValue(it).substringBefore(" · ") }
+                    blankCursor.forEach { key ->
+                        fields[key]?.let { if (it.error == null) it.error = "커서가 놓인 칸이라 읽지 못했습니다. HMI 커서를 다른 칸으로 옮긴 뒤 사진을 한 장 더 추가하거나 직접 입력하세요." }
+                    }
+                    status.append("\n커서 칸(" + names.joinToString(", ") + ")은 읽지 못했습니다. HMI에서 커서를 다른 칸으로 옮긴 뒤 사진을 한 장 더 추가하세요.")
+                }
                 if (BuildConfig.DEBUG) {
                     val diagnostic =
                         JSONObject().put("version", BuildConfig.VERSION_NAME).put("page", recordPage)

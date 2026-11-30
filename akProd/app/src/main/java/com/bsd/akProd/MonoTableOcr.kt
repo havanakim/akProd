@@ -49,6 +49,9 @@ class MonoTableOcr(
     /** Cells read as cursor cells ([readCursorCell]), held to the stricter filling rule in [decide]. */
     private val cursorKeys = mutableSetOf<String>()
 
+    /** Cells found under the HMI cursor (inverted box), read or not: the screen asks for a retake when one stays blank. */
+    val cursorCells = linkedSetOf<String>()
+
     /** While a cursor cell is read: its key, its inverted crop and where that crop lies in the photo. */
     private var cursorSource: Triple<String, Bitmap, RectF>? = null
 
@@ -531,6 +534,7 @@ class MonoTableOcr(
         source.getPixels(pixels, 0, source.width, 0, 0, source.width, source.height)
         val margin = 4
         val box = CursorCell.box(source.width, source.height, pixels) ?: return false
+        cursorCells.add(key)
         val (w, h, normalized) = CursorCell.normalize(source.width, source.height, pixels, margin) ?: return false
         if (w * 3 < 32 || h * 3 < 32) return false
         val cell = Bitmap.createBitmap(normalized, w, h, Bitmap.Config.ARGB_8888)

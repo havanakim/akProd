@@ -48,9 +48,12 @@ object GlyphConsistency {
                 .maxOfOrNull { similarity(grids[i], grids[it]) } ?: 0f
             val shape = shapes[positions[i]] ?: continue
             if (zero < MIN_ZERO_MATCH || zero - other < LEAD) continue
-            val isZero = if (digit[i] == '8') zeros.any { z ->
-                val zs = shapes[positions[z]] ?: return@any false
-                kotlin.math.abs(shape.diagonal - zs.diagonal) <= SHAPE_MATCH && kotlin.math.abs(shape.bar - zs.bar) <= SHAPE_MATCH
+            // An 8 must match every 0 of the cell, and each of those must clearly show its slash: a single faint 0
+            // (PBI 계량 S1 108.0, the 0 after the point at slash 0.11) is no reference, and a real 8 matched it.
+            val isZero = if (digit[i] == '8') zeros.all { z ->
+                val zs = shapes[positions[z]] ?: return@all false
+                zs.diagonal >= MiraconEightGlyph.MIN_ZERO_DIAGONAL &&
+                    kotlin.math.abs(shape.diagonal - zs.diagonal) <= SHAPE_MATCH && kotlin.math.abs(shape.bar - zs.bar) <= SHAPE_MATCH
             } else shape.diagonal >= MIN_SLASH
             if (isZero) chars[positions[i]] = '0'
         }

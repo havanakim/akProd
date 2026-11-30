@@ -34,6 +34,21 @@ class GlyphConsistencyTest {
     }
 
     @Test
+    fun realEightBesideAFaintZeroStays() {
+        // PBI 계량 S1 108.0 (photo stored sideways): its 8 resembled the faint 0 after the point but not the slashed 0
+        // before it; an 8 must match every 0 of its cell, and each must show its slash.
+        val src = ImageIO.read(File("src/androidTest/assets/pbmeter1130/20261130_102244.jpg"))
+        val img = java.awt.image.BufferedImage(src.height, src.width, java.awt.image.BufferedImage.TYPE_INT_RGB)
+        for (y in 0 until src.height) for (x in 0 until src.width) img.setRGB(src.height - 1 - y, x, src.getRGB(x, y))
+        val b = floatArrayOf(.5290f, .4117f, .5807f, .4238f)
+        val digitPx = (b[3] - b[1]) * img.height
+        val l = (b[0] * img.width - digitPx * .5f).toInt(); val r = (b[2] * img.width + digitPx * .5f).toInt()
+        val t = (b[1] * img.height - digitPx * .25f).toInt(); val bt = (b[3] * img.height + digitPx * .25f).toInt()
+        val px = IntArray((r - l) * (bt - t)); img.getRGB(l, t, r - l, bt - t, px, 0, r - l)
+        assertNull(GlyphConsistency.correct(r - l, bt - t, px, "108.0"))
+    }
+
+    @Test
     fun realEightsNextToZeroStay() {
         // PB 6호기 BP 08, S5 080.0, IP4 038: a real 8 has a clearly stronger middle bar than the 0 beside it.
         for ((photo, box, text) in listOf(

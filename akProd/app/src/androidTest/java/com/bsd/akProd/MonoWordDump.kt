@@ -26,6 +26,7 @@ object MonoWordDump {
             val truth = JSONObject(assets.assets.open("holding1120/truth.json").bufferedReader().readText())
             JSONObject(assets.assets.open("metering1120/truth.json").bufferedReader().readText()).let { m -> m.keys().forEach { truth.put(it, m.get(it)) } }
             JSONObject(assets.assets.open("miracon1120/truth.json").bufferedReader().readText()).let { m -> m.keys().forEach { truth.put(it, m.get(it)) } }
+            JSONObject(assets.assets.open("pbfive1130/truth.json").bufferedReader().readText()).let { m -> m.keys().forEach { truth.put(it, m.get(it)) } }
             JSONObject(assets.assets.open("pbinjection1127/truth.json").bufferedReader().readText()).let { m -> m.keys().forEach { truth.put(it, m.get(it)) } }
             JSONObject(assets.assets.open("pbmiracon1127/truth.json").bufferedReader().readText()).let { m -> m.keys().forEach { truth.put(it, m.get(it)) } }
             runBlocking {
@@ -36,7 +37,9 @@ object MonoWordDump {
                     // PB 6호기 (SPE-150) MIRACON-I 계량·배압 photos, read as the PB 계량/배압 menu reads them.
                     assets.assets.list("pbmiracon1127").orEmpty().filter { it.endsWith(".jpg") }.sorted().map { "pbmiracon1127/$it" } +
                     // PB 6호기 MIRACON-I 사출 및 보압 photos, read as the PB 사출/보압 menu reads them.
-                    assets.assets.list("pbinjection1127").orEmpty().filter { it.endsWith(".jpg") }.sorted().map { "pbinjection1127/$it" }
+                    assets.assets.list("pbinjection1127").orEmpty().filter { it.endsWith(".jpg") }.sorted().map { "pbinjection1127/$it" } +
+                    // PBI-IMM-02 HYUNDAI 5-stage 사출 및 보압, read as the PB 사출/보압 menu reads it.
+                    assets.assets.list("pbfive1130").orEmpty().filter { it.endsWith(".jpg") }.sorted().map { "pbfive1130/$it" }
                 for (path in photos.filter { only == null || it.contains(only) }) {
                     val name = path.substringAfter("/")
                     val page = when {
@@ -65,6 +68,14 @@ object MonoWordDump {
                     }
                     report.put(name, JSONObject().put("headers", ocr.anchors.values.joinToString { "%s@%.4f,%.4f,%.4f,%.4f".format(it.text, it.left, it.top, it.right, it.bottom) })
                         .put("values", values).put("log", ocr.log.toString()))
+                    // PB 사출 has two screens: read on the other one, the photo must be recognised as this one.
+                    if (path.startsWith("pbinjection1127") || path.startsWith("pbfive1130")) {
+                        val other = if (page == Cp14TableReader.INJECTION) Cp14TableReader.MIRACON_INJECTION else Cp14TableReader.INJECTION
+                        val probe = MonoTableOcr(image, other, Cp14TableReader.labelsFor(other).keys, skip = skip)
+                        probe.run(latin, korean, alive = { !probe.wrongPage })
+                        if (!probe.wrongPage || probe.suggestedPage != page)
+                            failures.add("$name 화면 자동 인식 실패: $other 에서 wrongPage=${probe.wrongPage} suggested=${probe.suggestedPage}")
+                    }
                     image.recycle()
                     File(target.filesDir, "mono-word-dump.json").writeText(report.toString(1))
                     runner.sendStatus(0, Bundle().apply { putString("stream", "$name done\n") })

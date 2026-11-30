@@ -1,0 +1,102 @@
+package com.bsd.akProd
+
+/**
+ * Within one value, glyphs of the same digit look alike and glyphs of different digits do not. OCR sometimes reads a
+ * slashed 0 as 2, 3 or 6 (000.0 read as 200.0) while the cell's other 0s are read right. Such a
+ * glyph is a 0 when it matches a glyph of the same cell read as 0 closely, and clearly better than any glyph read as
+ * another digit; a real digit (the 2 of 020.0) looks unlike the cell's 0s and is kept.
+ */
+object GlyphConsistency {
+    /** Similarity a glyph needs with a 0 of its own cell … */
+    internal const val MIN_ZERO_MATCH = .80f
+    /** … and its lead over every glyph of the cell read as another digit. */
+    internal const val LEAD = .15f
+    private const val GRID_W = 10
+    private const val GRID_H = 16
+    /** Read as these, a glyph may be a slashed 0 judged by its likeness to the cell's 0s (a real 8 resembles a slashed 0 too
+     *  closely for that: 8 is left to [MiraconEightGlyph]; 9 is untested next to a real 0 and left alone). */
+    private const val SUSPECT = "236"
+
+    /** The glyph must also show the slash of a 0 ([MiraconEightGlyph.Shape.diagonal]): slashed 0s measured 0.47 and
+     *  up on PBI-IMM-02, real 8s (which also resemble a slashed 0 on the grid) 0.34 at most. */
+    internal const val MIN_SLASH = .45f
+
+    /**
+     * [text] with each 2/3/6 that is a 0 by its glyph turned into 0, or null when nothing changes or the glyphs
+     * cannot be matched one-to-one with the digits. [pixels] is the value's crop: lit LCD digits on a darker screen.
+     */
+    fun correct(width: Int, height: Int, pixels: IntArray, text: String): String? {
+        val raw = text.trim()
+        if (!raw.matches(Regex("[0-9]+(?:\\.[0-9]+)?")) || '0' !in raw || raw.none { it in SUSPECT }) return null
+        val positions = raw.indices.filter { raw[it] != '.' }
+        val grids = glyphs(width, height, pixels, positions.size) ?: return null
+        val shapes = MiraconEightGlyph.shapes(width, height, pixels, raw) ?: return null
+        val digit = positions.map { raw[it] }
+        val chars = raw.toCharArray()
+        for (i in grids.indices) {
+            if (digit[i] !in SUSPECT) continue
+            val zero = grids.indices.filter { it != i && digit[it] == '0' }.maxOfOrNull { similarity(grids[i], grids[it]) } ?: continue
+            val other = grids.indices.filter { it != i && digit[it] != '0' && digit[it] !in SUSPECT }
+                .maxOfOrNull { similarity(grids[i], grids[it]) } ?: 0f
+            val slash = shapes[positions[i]]?.diagonal ?: continue
+            if (zero >= MIN_ZERO_MATCH && zero - other >= LEAD && slash >= MIN_SLASH) chars[positions[i]] = '0'
+        }
+        return String(chars).takeIf { it != raw }
+    }
+
+    /** One [GRID_W]×[GRID_H] ink grid per digit, left to right; null unless exactly [count] digits are found. */
+    private fun glyphs(width: Int, height: Int, pixels: IntArray, count: Int): List<BooleanArray>? {
+        if (width < 6 || height < 8 || pixels.size != width * height || count < 2) return null
+        val g = IntArray(pixels.size) { ((pixels[it] shr 16 and 255) + (pixels[it] shr 8 and 255)) / 2 }
+        val hist = IntArray(256); g.forEach { hist[it]++ }
+        val total = g.sumOf { it.toLong() }.toDouble()
+        var n = 0; var sum = 0.0; var best = -1.0; var threshold = 127
+        for (v in 0..254) {
+            n += hist[v]; sum += v.toDouble() * hist[v]
+            val rest = g.size - n
+            if (n == 0 || rest == 0) continue
+            val d = sum / n - (total - sum) / rest
+            val s = n.toDouble() * rest * d * d
+            if (s > best) { best = s; threshold = v }
+        }
+        val ink = BooleanArray(g.size) { g[it] > threshold }
+        val runs = mutableListOf<IntArray>(); var from = -1
+        for (x in 0..width) {
+            val on = x < width && (0 until height).any { ink[it * width + x] }
+            if (on && from < 0) from = x
+            if (!on && from >= 0) {
+                val rows = (0 until height).filter { y -> (from until x).any { ink[y * width + it] } }
+                runs.add(intArrayOf(from, rows.first(), x, rows.last() + 1)); from = -1
+            }
+        }
+        val tallest = runs.maxOfOrNull { it[3] - it[1] } ?: return null
+        val tall = runs.filter { it[3] - it[1] >= tallest * .7f && it[2] - it[0] >= 2 }
+        if (tall.isEmpty()) return null
+        // Touching digits are cut at the fixed pitch.
+        val unit = tall.sumOf { it[2] - it[0] }.toFloat() / count
+        val counts = tall.map { Math.round((it[2] - it[0]) / unit).coerceAtLeast(1) }
+        if (counts.sum() != count) return null
+        val top = tall.minOf { it[1] }; val bottom = tall.maxOf { it[3] }
+        val boxes = tall.zip(counts).flatMap { (run, k) ->
+            val step = (run[2] - run[0]).toFloat() / k
+            (0 until k).map { i -> intArrayOf(run[0] + Math.round(step * i), run[0] + Math.round(step * (i + 1))) }
+        }
+        if (boxes.any { (it[1] - it[0]) < unit * .6f || (it[1] - it[0]) > unit * 1.4f }) return null
+        return boxes.map { (l, r) ->
+            BooleanArray(GRID_W * GRID_H) { i ->
+                val gx = i % GRID_W; val gy = i / GRID_W
+                val x0 = l + gx * (r - l) / GRID_W; val x1 = maxOf(x0 + 1, l + (gx + 1) * (r - l) / GRID_W)
+                val y0 = top + gy * (bottom - top) / GRID_H; val y1 = maxOf(y0 + 1, top + (gy + 1) * (bottom - top) / GRID_H)
+                var lit = 0; var all = 0
+                for (y in y0 until minOf(y1, height)) for (x in x0 until minOf(x1, width)) { all++; if (ink[y * width + x]) lit++ }
+                all > 0 && lit * 2 >= all
+            }
+        }
+    }
+
+    private fun similarity(a: BooleanArray, b: BooleanArray): Float {
+        var same = 0; var total = 0
+        for (i in a.indices) if (a[i] || b[i]) { total++; if (a[i] == b[i]) same++ }
+        return if (total == 0) 0f else same.toFloat() / total
+    }
+}

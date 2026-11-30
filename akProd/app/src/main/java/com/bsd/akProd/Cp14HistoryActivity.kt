@@ -197,7 +197,7 @@ class Cp14HistoryActivity : AppCompatActivity() {
                 val sameMenu = record.summary.screenType == screenType ||
                     (screenType == Cp14TableReader.METERING || screenType == Cp14TableReader.PB_METERING) &&
                     record.summary.screenType == Cp14TableReader.MIRACON ||
-                    screenType == Cp14TableReader.PB_INJECTION && record.summary.screenType == Cp14TableReader.MIRACON_INJECTION
+                    screenType == Cp14TableReader.PB_INJECTION && record.summary.screenType in setOf(Cp14TableReader.MIRACON_INJECTION, Cp14TableReader.INJECTION)
                 check(screenType.isEmpty() || sameMenu) { "이 메뉴의 저장자료가 아닙니다." }
                 notice.text =
                     Cp14TableReader.pageTitle(record.summary.screenType) + "\n" +

@@ -78,7 +78,8 @@ class Cp14Activity : AppCompatActivity() {
      */
     private val selectablePages
         get() = if (menu == Cp14TableReader.PB_METERING) listOf(Cp14TableReader.MIRACON, Cp14TableReader.PB_METERING)
-        else if (menu == Cp14TableReader.PB_INJECTION) listOf(Cp14TableReader.MIRACON_INJECTION, Cp14TableReader.PB_INJECTION)
+        // PB 사출: MIRACON-I (PB 6호기) or the HYUNDAI 5-stage 사출 및 보압 screen (PBI-IMM-02, the CP_mono layout).
+        else if (menu == Cp14TableReader.PB_INJECTION) listOf(Cp14TableReader.MIRACON_INJECTION, Cp14TableReader.INJECTION)
         else if (meteringMenu) listOf(Cp14TableReader.METERING, Cp14TableReader.MIRACON)
         else listOf(Cp14TableReader.INJECTION, Cp14TableReader.METERING)
     /** Typed-in PB journal items of the current screen (none on the CP screens). */

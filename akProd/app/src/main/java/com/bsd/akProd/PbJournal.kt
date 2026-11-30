@@ -32,8 +32,8 @@ object PbJournal {
         )
     )
 
-    /** The PB 사출/보압 menu's screens: the journal layout (IF5~IF0) and HYUNDAI MIRACON-I (PB 6호기). */
-    private val injectionPages = setOf(Cp14TableReader.PB_INJECTION, Cp14TableReader.MIRACON_INJECTION)
+    /** The PB 사출/보압 menu's screens: HYUNDAI MIRACON-I (PB 6호기), the HYUNDAI 5-stage screen and the earlier journal layout. */
+    private val injectionPages = setOf(Cp14TableReader.PB_INJECTION, Cp14TableReader.MIRACON_INJECTION, Cp14TableReader.INJECTION)
 
     /** Typed-in items of [page]: on both PB 사출/보압 screens; the 계량/배압 screens have none. */
     fun manualFields(page: String): List<Field> =

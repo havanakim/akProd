@@ -46,6 +46,9 @@ class MonoTableOcr(
      */
     val eightChecks = mutableMapOf<String, MutableMap<String, IntArray>>()
 
+    /** Cells read as cursor cells ([readCursorCell]), held to the stricter filling rule in [decide]. */
+    private val cursorKeys = mutableSetOf<String>()
+
     /** While a cursor cell is read: its key, its inverted crop and where that crop lies in the photo. */
     private var cursorSource: Triple<String, Bitmap, RectF>? = null
 
@@ -84,6 +87,32 @@ class MonoTableOcr(
         val zeroed = Cp14TableReader.number(value.replace('8', '0')) ?: return false
         return zeroed != value && zeroed in rivals
     }
+
+    /** A reading whose 8 was measured as a clear slashed 0 at least once and never as a real 8 (28.0 for 00.0). */
+    private fun slashedOnce(key: String, value: String): Boolean =
+        '8' in value && (slashedEights[key]?.get(value) ?: 0) >= 1 && (eightChecks[key]?.get(value)?.get(0) ?: 0) == 0
+
+    /**
+     * MIRACON-I: a reading whose every 8 was measured as a clear slashed 0 in at least two readings, and never as a
+     * real 8, is that value with 0s (08.0 → 00.0, the 8 shaped like the cell's own 0s). Its votes, layout match and
+     * local votes move to the zero value, which counts as verified on the pixels.
+     */
+    private fun mergeSlashedEights() {
+        for ((key, options) in candidates) {
+            for (value in options.keys.toList()) {
+                if ('8' !in value || (slashedEights[key]?.get(value) ?: 0) < 2 || (eightChecks[key]?.get(value)?.get(0) ?: 0) > 0) continue
+                val zeroed = Cp14TableReader.number(value.replace('8', '0')) ?: continue
+                if (zeroed == value) continue
+                val (cell, votes) = options.remove(value) ?: continue
+                val existing = options[zeroed]
+                options[zeroed] = (existing?.first ?: cell.copy(value = zeroed)) to ((existing?.second ?: 0) + votes)
+                if (displayMatched[key]?.remove(value) == true) displayMatched.getOrPut(key) { mutableSetOf() }.add(zeroed)
+                localVotes[key]?.remove(value)?.let { n -> localVotes.getValue(key).let { it[zeroed] = (it[zeroed] ?: 0) + n } }
+                afterZeroCorrection.getOrPut(key) { mutableSetOf() }.add(zeroed)
+                log.append("[빗금 0 → 0] $key $value → $zeroed (${votes}표)\n")
+            }
+        }
+    }
     val log = StringBuilder()
     var wrongPage = false
         private set
@@ -119,12 +148,17 @@ class MonoTableOcr(
         if (roi.width() < .5f) log.append("[원문] " + text.text.replace("\n", " / ") + "\n")
         val parsed = Cp14TableReader.read(tokens + anchors.values, page)
         parsed.headers.forEach { anchors.putIfAbsent(it.text, it) }
-        if (pass == "원본" && page != Cp14TableReader.LEGACY && (parsed.miraconHeaders >= 2 || parsed.cells.keys.any {
+        // MIRACON-I 사출 has four injection stages and three 보압 stages: stage-5 headers (IP5, IV5, HP5, HT5, IF5) mean the
+        // HYUNDAI 5-stage 사출 및 보압 screen.
+        val fiveStage = page == Cp14TableReader.MIRACON_INJECTION &&
+            parsed.headers.count { it.text.matches(Regex("(IP|IV|HP|HT|IF)5")) } >= 2
+        if (pass == "원본" && page != Cp14TableReader.LEGACY && (parsed.miraconHeaders >= 2 || fiveStage || parsed.cells.keys.any {
                 Cp14TableReader.prefix(it) !in Cp14TableReader.prefixes(page)
             })) {
             wrongPage = true
             // Which screen the photo shows, so the metering menu can switch to it.
             suggestedPage = when {
+                fiveStage -> Cp14TableReader.INJECTION
                 parsed.miraconHeaders >= 2 -> Cp14TableReader.MIRACON
                 // MIRACON-I 사출 및 보압 seen as another 사출 screen: IP/IV with an S4~S1 position row.
                 page != Cp14TableReader.MIRACON_INJECTION && parsed.cells.keys.any { it.startsWith("IP") || it.startsWith("IV") } &&
@@ -177,7 +211,9 @@ class MonoTableOcr(
             // The slashed zero is also misread as 3 or 6 (100.0 -> 103.0, 130.0 -> 136.0). Probe those
             // glyphs like an 8; only a positively verified zero shape replaces them, a real 3/6 stays.
             val base = zeroCheck ?: OcrNumericGlyphs.canonical(glyphs.joinToString("") { it.text })
+            // A 2/3/6 shaped like the cell's own 0s is a slashed 0 too (000.0 read as 200.0) — [GlyphConsistency].
             val slashed = zeroFromThreeOrSix(base, pl, pt, pr, pb, source)
+                ?: glyphConsistent(source, pl, pt, pr, pb, base)?.also { log.append("[글자 일관성] $key : $base -> $it\n") }
             if (slashed != null) {
                 Cp14TableReader.number(base)
                     ?.let { beforeZeroCorrection.getOrPut(key) { mutableSetOf() }.add(it) }
@@ -213,6 +249,19 @@ class MonoTableOcr(
                 counts[cell.value] = (counts[cell.value] ?: 0) + 1
             }
         }
+    }
+
+    /** [GlyphConsistency] on the value's crop of [source] (box plus the margin the glyph checks were tuned on). */
+    private fun glyphConsistent(source: Bitmap, left: Float, top: Float, right: Float, bottom: Float, text: String): String? {
+        val boxHeight = bottom - top
+        val l = ((left - boxHeight * .3f) * source.width).toInt().coerceAtLeast(0)
+        val r = ((right + boxHeight * .3f) * source.width).toInt().coerceAtMost(source.width)
+        val t = ((top - boxHeight * .25f) * source.height).toInt().coerceAtLeast(0)
+        val b = ((bottom + boxHeight * .25f) * source.height).toInt().coerceAtMost(source.height)
+        if (r - l < 6 || b - t < 8) return null
+        val pixels = IntArray((r - l) * (b - t))
+        source.getPixels(pixels, 0, r - l, l, t, r - l, b - t)
+        return GlyphConsistency.correct(r - l, b - t, pixels, text)
     }
 
     private fun zeroFromThreeOrSix(
@@ -524,6 +573,7 @@ class MonoTableOcr(
                 },
                 notice = {})
             read = !candidates[key].isNullOrEmpty()
+            if (read) cursorKeys.add(key)
             if (read) {
                 // An earlier reading of the very value the box gave (030.0 both ways) is independent support for it;
                 // earlier readings of other values stay set aside.
@@ -678,6 +728,7 @@ class MonoTableOcr(
      * order, the one breaking it against the most others is withheld (marked [Decision.outOfOrder]).
      */
     fun decideAll(): Map<String, Decision> {
+        if (page in Cp14TableReader.miraconPages) mergeSlashedEights()
         val decisions = candidates.keys.mapNotNull { key -> decide(key)?.let { key to it } }.toMap()
             .toMutableMap()
         for (row in Cp14TableReader.orderedPositions) {
@@ -721,8 +772,9 @@ class MonoTableOcr(
             verifiedSet.any { ZeroCandidateAgreement.supersedes(it, candidate) }
         }.toSet() - beforeZeroCorrection[key].orEmpty() + verifiedSet
         if (page in Cp14TableReader.miraconPages && remaining.size > 1) {
-            // 40.8 whose 8 the glyph shape shows as a slashed 0 (twice, never a real 8) is the misread of 40.
-            val misread = remaining.filter { slashedMisread(key, it, remaining) }.toSet()
+            // 40.8 whose 8 the glyph shape shows as a slashed 0 (twice, never a real 8) is the misread of 40; a reading
+            // whose 8 showed as a slashed 0 even once and never as a real 8 (28.0) is a misread too.
+            val misread = remaining.filter { slashedMisread(key, it, remaining) || slashedOnce(key, it) }.toSet()
             if (misread.isNotEmpty() && remaining.size > misread.size) {
                 log.append("[빗금 0 정리] $key ${misread.joinToString()} → ${(remaining - misread).joinToString()}\n")
                 remaining = remaining - misread
@@ -772,6 +824,10 @@ class MonoTableOcr(
             if (chosen.value.any { it in "89" } && !realEight || !verifiedHpZero && downSized &&
                 (chosen.value !in displayMatched[key].orEmpty() || (options[chosen.value]?.second ?: 0) < 2)) ambiguous = true
         }
+        // A cursor cell (inverted digits, last digit partly hidden, slashed 0 easily read as 8) on any screen is not
+        // filled with an unconfirmed 8/9 (PBI-IMM-02 HP1 040 was read as 840 and 848); its readings already had to
+        // match the printed layout.
+        if (key in cursorKeys && chosen.value.any { it in "89" } && !eightsVerified(key, chosen.value)) ambiguous = true
         return Decision(chosen, pressureAgreement, remaining.takeIf { it.size > 1 }, ambiguous)
     }
 

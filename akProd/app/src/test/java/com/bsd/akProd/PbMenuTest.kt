@@ -70,6 +70,17 @@ class PbMenuTest {
     }
 
     @Test
+    fun pbFiveStageScreenHasAllStages() {
+        // PBI-IMM-02: HYUNDAI 사출 및 보압, IF5 <== … <== IF1 <== S0, IP5~1, IV5~1, HP5~1, HT5~1 (the CP_mono layout).
+        val keys = PbJournal.sections(Cp14TableReader.INJECTION).values.flatten().map { it.key }
+        for (stage in 5 downTo 1) for (prefix in listOf("IF", "IP", "IV", "HP", "HT")) assertTrue("$prefix$stage", "$prefix$stage" in keys)
+        assertTrue("S0" in keys)
+        // The typed-in journal items come with it, as on the MIRACON-I screen.
+        assertTrue(PbJournal.manualFields(Cp14TableReader.INJECTION).map { it.key }.containsAll(listOf("MOLD_NO", "CT_INJECT", "NOTE")))
+        assertEquals(keys.size, keys.toSet().size)
+    }
+
+    @Test
     fun missingS0IsPlacedOnePitchRightOfIf1() {
         fun w(t: String, l: Float) = Cp14TableReader.Word(t, l, .44f, l + .03f, .455f)
         // Photo 9: S4~S1 found at widening pitches (.101, .107, .116), S0 not.

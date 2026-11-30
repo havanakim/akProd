@@ -7,7 +7,7 @@ package com.bsd.akProd
  */
 object CursorCell {
     /** Lit box that fills at least this share of the cell crop's area. */
-    private const val MIN_BOX_SHARE = .2f
+    private const val MIN_BOX_SHARE = .15f
 
     /** Brightness used throughout: red + green carry the yellow LCD ink. */
     private fun gray(c: Int) = ((c shr 16 and 255) + (c shr 8 and 255)) / 2
@@ -20,10 +20,25 @@ object CursorCell {
         if (width < 8 || height < 8 || pixels.size != width * height) return null
         val g = IntArray(pixels.size) { gray(pixels[it]) }
         val lit = (g.maxOrNull() ?: return null).let { max -> (g.minOrNull()!! + max) / 2 }
-        // Rows and columns where the box (lit almost wall to wall, digit strokes aside) runs.
-        val rows = (0 until height).filter { y -> (0 until width).count { g[y * width + it] > lit } > width * .45f }
-        if (rows.size < height * .25f) return null
-        val top = rows.first(); val bottom = rows.last() + 1
+        // Rows where the box runs: lit across most of the widest lit row (the box may fill only part of a wide cell
+        // crop, e.g. HP1 040 at the end of the row), taken as the one band around that row.
+        val rowLit = IntArray(height) { y -> (0 until width).count { g[y * width + it] > lit } }
+        // Bands of rows with a fair share lit (rows through the dark digits keep about half the box lit); the box is
+        // the band holding the most light, not a lone bright separator line at the crop's edge.
+        val floor = maxOf(1f, width * .15f)
+        val bands = mutableListOf<IntRange>(); var start = -1
+        for (y in 0..height) {
+            val on = y < height && rowLit[y] >= floor
+            if (on && start < 0) start = y
+            if (!on && start >= 0) { bands.add(start until y); start = -1 }
+        }
+        val band = bands.maxByOrNull { b -> b.sumOf { rowLit[it] } } ?: return null
+        val brightest = band.maxOf { rowLit[it] }
+        if (brightest < width * .3f) return null
+        // The box's blurred edges are dimmer than its plain rows: trim them so the box ends where it is fully lit.
+        var top = band.first; while (top < band.last && rowLit[top] < brightest * .6f) top++
+        var bottom = band.last + 1; while (bottom - 1 > top && rowLit[bottom - 1] < brightest * .6f) bottom--
+        if (bottom - top < height * .25f) return null
         val cols = (0 until width).filter { x -> (top until bottom).count { g[it * width + x] > lit } > (bottom - top) * .45f }
         if (cols.isEmpty()) return null
         val left = cols.first(); val right = cols.last() + 1
@@ -36,6 +51,10 @@ object CursorCell {
         val inside = (top until bottom).sumOf { y -> (left until right).count { x -> g[y * width + x] > lit } }
         val area = (right - left) * (bottom - top)
         if (inside < area * .55f || inside > area * .92f) return null
+        // A box has padding rows lit wall to wall above and below its digits; a row of bold lit digits (IP1 ▓040)
+        // always leaves dark gaps between characters.
+        val solid = (top until bottom).count { y -> (left until right).count { x -> g[y * width + x] > lit } >= (right - left) * .85f }
+        if (solid < 2) return null
         return intArrayOf(left, top, right, bottom)
     }
 

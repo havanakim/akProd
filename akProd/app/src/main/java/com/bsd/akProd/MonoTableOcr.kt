@@ -192,6 +192,15 @@ class MonoTableOcr(
             val right = glyphs.maxOf { it.right };
             val bottom = glyphs.maxOf { it.bottom }
             val rawText = OcrNumericGlyphs.canonical(glyphs.joinToString("") { it.text })
+            // A piece of the printed value (the last 0 of HT1 020.0, read as "0" under the right end of the cell) is
+            // no reading of it: off the screen's layout and under half as wide as the header above it. A whole cell
+            // read short ("000" as 0) still spans about the header's width.
+            val header = anchors[key]
+            if (header != null && Cp14TableReader.matchesDisplay(key, rawText, page) == false &&
+                right - left < (header.right - header.left) * .5f) {
+                log.append("[조각 제외] $key ($rawText) 폭 %.4f < 머리글 %.4f의 절반\n".format(Locale.US, right - left, header.right - header.left))
+                return@forEach
+            }
             // A cursor-cell reading is checked on its inverted crop (lit digits like every other cell), not on
             // the photo's dark-on-lit pixels; its box is mapped into that crop.
             val cursor = cursorSource?.takeIf { pass.startsWith("커서 칸") && it.first == key }

@@ -25,21 +25,34 @@ object GlyphConsistency {
      * [text] with each 2/3/6 that is a 0 by its glyph turned into 0, or null when nothing changes or the glyphs
      * cannot be matched one-to-one with the digits. [pixels] is the value's crop: lit LCD digits on a darker screen.
      */
+    /**
+     * An 8 is a 0 only when it measures like the cell's own 0s on both slash and middle bar (within this): PBI-IMM-02
+     * HT1 820.0 had its "8" at slash 0.32 / bar 0.17 against 0s at 0.35 / 0.14–0.16, while a real 8 next to a 0
+     * shows a much stronger bar (PB 6호기 9번 IP4 038: 0.41 against the 0's 0.08).
+     */
+    internal const val SHAPE_MATCH = .10f
+
     fun correct(width: Int, height: Int, pixels: IntArray, text: String): String? {
         val raw = text.trim()
-        if (!raw.matches(Regex("[0-9]+(?:\\.[0-9]+)?")) || '0' !in raw || raw.none { it in SUSPECT }) return null
+        if (!raw.matches(Regex("[0-9]+(?:\\.[0-9]+)?")) || '0' !in raw || raw.none { it in SUSPECT || it == '8' }) return null
         val positions = raw.indices.filter { raw[it] != '.' }
         val grids = glyphs(width, height, pixels, positions.size) ?: return null
         val shapes = MiraconEightGlyph.shapes(width, height, pixels, raw) ?: return null
         val digit = positions.map { raw[it] }
         val chars = raw.toCharArray()
         for (i in grids.indices) {
-            if (digit[i] !in SUSPECT) continue
-            val zero = grids.indices.filter { it != i && digit[it] == '0' }.maxOfOrNull { similarity(grids[i], grids[it]) } ?: continue
-            val other = grids.indices.filter { it != i && digit[it] != '0' && digit[it] !in SUSPECT }
+            if (digit[i] !in SUSPECT && digit[i] != '8') continue
+            val zeros = grids.indices.filter { it != i && digit[it] == '0' }
+            val zero = zeros.maxOfOrNull { similarity(grids[i], grids[it]) } ?: continue
+            val other = grids.indices.filter { it != i && digit[it] != '0' && digit[it] !in SUSPECT && digit[it] != '8' }
                 .maxOfOrNull { similarity(grids[i], grids[it]) } ?: 0f
-            val slash = shapes[positions[i]]?.diagonal ?: continue
-            if (zero >= MIN_ZERO_MATCH && zero - other >= LEAD && slash >= MIN_SLASH) chars[positions[i]] = '0'
+            val shape = shapes[positions[i]] ?: continue
+            if (zero < MIN_ZERO_MATCH || zero - other < LEAD) continue
+            val isZero = if (digit[i] == '8') zeros.any { z ->
+                val zs = shapes[positions[z]] ?: return@any false
+                kotlin.math.abs(shape.diagonal - zs.diagonal) <= SHAPE_MATCH && kotlin.math.abs(shape.bar - zs.bar) <= SHAPE_MATCH
+            } else shape.diagonal >= MIN_SLASH
+            if (isZero) chars[positions[i]] = '0'
         }
         return String(chars).takeIf { it != raw }
     }

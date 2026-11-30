@@ -253,11 +253,13 @@ class MonoTableOcr(
 
     /** [GlyphConsistency] on the value's crop of [source] (box plus the margin the glyph checks were tuned on). */
     private fun glyphConsistent(source: Bitmap, left: Float, top: Float, right: Float, bottom: Float, text: String): String? {
-        val boxHeight = bottom - top
-        val l = ((left - boxHeight * .3f) * source.width).toInt().coerceAtLeast(0)
-        val r = ((right + boxHeight * .3f) * source.width).toInt().coerceAtMost(source.width)
-        val t = ((top - boxHeight * .25f) * source.height).toInt().coerceAtLeast(0)
-        val b = ((bottom + boxHeight * .25f) * source.height).toInt().coerceAtMost(source.height)
+        // An OCR word box can clip the first digit (PBI HT1 820.0 started inside its 0): pad by half the digit height
+        // in pixels on each side. A neighbour's digits pulled in change the glyph count, and then nothing is changed.
+        val digitPx = (bottom - top) * source.height
+        val l = (left * source.width - digitPx * .5f).toInt().coerceAtLeast(0)
+        val r = (right * source.width + digitPx * .5f).toInt().coerceAtMost(source.width)
+        val t = (top * source.height - digitPx * .25f).toInt().coerceAtLeast(0)
+        val b = (bottom * source.height + digitPx * .25f).toInt().coerceAtMost(source.height)
         if (r - l < 6 || b - t < 8) return null
         val pixels = IntArray((r - l) * (b - t))
         source.getPixels(pixels, 0, r - l, l, t, r - l, b - t)

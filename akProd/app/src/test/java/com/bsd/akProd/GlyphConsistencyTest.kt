@@ -28,6 +28,29 @@ class GlyphConsistencyTest {
     }
 
     @Test
+    fun eightShapedLikeTheCellsZerosBecomesZero() {
+        // HT1 020.0 read 820.0: its "8" measures like the cell's own 0s on slash and middle bar.
+        assertEquals("020.0", correct(ht1, "820.0"))
+    }
+
+    @Test
+    fun realEightsNextToZeroStay() {
+        // PB 6호기 BP 08, S5 080.0, IP4 038: a real 8 has a clearly stronger middle bar than the 0 beside it.
+        for ((photo, box, text) in listOf(
+            Triple("pbmiracon1127/pb6_0522.jpg", floatArrayOf(.3693f, .4275f, .3893f, .4370f), "08"),
+            Triple("pbmiracon1127/pb6_0522.jpg", floatArrayOf(.3180f, .4925f, .3713f, .5020f), "080.0"),
+            Triple("pbinjection1127/pb6inj_9.jpg", floatArrayOf(.2673f, .3640f, .3120f, .3795f), "038"))) {
+            val image = ImageIO.read(File("src/androidTest/assets/$photo"))
+            val w = image.width; val h = image.height
+            val padY = (box[3] - box[1]) * .25f; val padX = (box[3] - box[1]) * .3f
+            val l = ((box[0] - padX) * w).toInt(); val r = ((box[2] + padX) * w).toInt()
+            val t = ((box[1] - padY) * h).toInt(); val b = ((box[3] + padY) * h).toInt()
+            val px = IntArray((r - l) * (b - t)); image.getRGB(l, t, r - l, b - t, px, 0, r - l)
+            assertNull("$photo $text", GlyphConsistency.correct(r - l, b - t, px, text))
+        }
+    }
+
+    @Test
     fun realDigitsNextToZeroStay() {
         assertNull(correct(ht1, "020.0"))
         assertNull(correct(floatArrayOf(.150f, .4423f, .215f, .4573f), "032"))

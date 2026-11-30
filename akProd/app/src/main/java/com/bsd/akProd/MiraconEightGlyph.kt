@@ -38,10 +38,17 @@ object MiraconEightGlyph {
         val zeros = shapes.filter { (position, _) -> text[position] == '0' }.values
         val slashed = zeros.minOfOrNull { it.diagonal } ?: return null
         if (slashed < MIN_ZERO_DIAGONAL) return null
+        val zeroBar = zeros.maxOf { it.bar }
+        // Either less slashed than the cell's 0s, or — when this photo's 0s show only a faint slash — a middle bar
+        // clearly stronger than theirs (PB 6호기 9번 IP4 038: 8 bar 0.41 against the 0's 0.08, slash 0.39 vs 0.31).
         return shapes.filter { (position, shape) ->
-            text[position] == '8' && shape.eight && shape.diagonal <= slashed - ZERO_MARGIN
+            text[position] == '8' && shape.eight &&
+                (shape.diagonal <= slashed - ZERO_MARGIN || shape.bar - zeroBar >= BAR_LEAD)
         }.keys
     }
+
+    /** A real 8's middle bar against the cell's own 0s; misread 0s carry the same bar as the 0s beside them. */
+    internal const val BAR_LEAD = .25f
 
     /** An 8 measuring at least this slashed is a misread 0 (misread 0s measured 0.55 and up, real 8s 0.34 at most). */
     internal const val SLASHED_DIAGONAL = .50f

@@ -32,6 +32,12 @@ class MiraconEightGlyphTest {
     }
 
     @Test
+    fun confirmsARealEightByItsBarWhenTheZerosAreFaint() {
+        // PB 6호기 9번 IP4 038: its 0 shows only a faint slash (0.31), its 8 a strong middle bar (0.41 vs 0.08).
+        assertTrue(2 in realEights("pbinjection1127/pb6inj_9.jpg", "038", .2673f, .3640f, .3120f, .3795f).orEmpty())
+    }
+
+    @Test
     fun refusesSlashedZerosReadAsEight() {
         // 60.0 read as 68.0, 40.0 read as 40.8 on the CP MIRACON-I photos.
         assertFalse(1 in realEights("miracon1120/mir1113_164333.jpg", "68.0", .3207f, .6035f, .3507f, .6100f).orEmpty())

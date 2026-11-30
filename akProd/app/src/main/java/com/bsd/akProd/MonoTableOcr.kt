@@ -671,7 +671,8 @@ class MonoTableOcr(
                 )) &&
                 CaptureNumberCorrection.verifiedZero(
                     source,
-                    if (anchor.text.startsWith("HP")) 3 else null
+                    // HP and IP values are always three digits (000, 038): a partial match on fewer glyphs is no zero.
+                    if (anchor.text.startsWith("HP") || anchor.text.startsWith("IP")) 3 else null
                 )
             ) {
                 val word = Cp14TableReader.Word("0", roi.left, roi.top, roi.right, roi.bottom)

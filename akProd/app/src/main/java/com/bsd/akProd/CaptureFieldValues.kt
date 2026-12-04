@@ -1,6 +1,8 @@
 package com.bsd.akProd
 
-/** Missing measurements are null; numeric zero is never treated as missing. */
+import java.math.RoundingMode
+
+/** Stored OCR measurements are decimal strings with one fractional digit, or null when missing. */
 object CaptureFieldValues {
     fun nullableValues(keys: Set<String>,values: Map<String,String>,absent: Set<String> = emptySet(),
                        number: (String) -> String?): Map<String,String?> {
@@ -9,8 +11,8 @@ object CaptureFieldValues {
             val raw=values[key].orEmpty().trim()
             require(key !in absent || raw.isBlank()) { "$key: 값과 표시 없음을 동시에 선택할 수 없습니다." }
             if(raw.isBlank()) null else {
-                require(number(raw)!=null) { "$key 숫자 형식을 확인하세요." }
-                raw // Preserve displayed precision and legacy retry payloads, including 000.0.
+                val normalized = requireNotNull(number(raw)) { "$key 숫자 형식을 확인하세요." }
+                normalized.toBigDecimal().setScale(1, RoundingMode.HALF_UP).toPlainString()
             }
         }
     }

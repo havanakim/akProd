@@ -10,15 +10,24 @@ class CaptureFieldValuesTest {
             assertEquals("0",Cp14TableReader.number(raw))
             val values=CaptureFieldValues.nullableValues(setOf("value"),mapOf("value" to raw),number=Cp3TableReader::number)
             assertNotNull(values["value"])
-            assertEquals(raw,values["value"])
+            assertEquals("0.0",values["value"])
         }
     }
     @Test fun missingAndBlankAreNullWhileZeroIsPresent() {
         val values=CaptureFieldValues.nullableValues(setOf("zero","blank","missing"),
             mapOf("zero" to "000.0","blank" to "  "),number=Cp14TableReader::number)
-        assertEquals("000.0",values["zero"])
+        assertEquals("0.0",values["zero"])
         assertTrue(values.containsKey("blank")); assertNull(values["blank"])
         assertTrue(values.containsKey("missing")); assertNull(values["missing"])
+    }
+    @Test fun storedMeasurementsHaveOneDecimalPlaceWithHalfUpRounding() {
+        val input = mapOf("below" to "1.2499", "tie" to "1.2500", "carry" to "9.95",
+            "whole" to "2", "corrected" to "O.25", "absent" to "")
+        val expected = mapOf("below" to "1.2", "tie" to "1.3", "carry" to "10.0",
+            "whole" to "2.0", "corrected" to "0.3", "absent" to null)
+        for (number in listOf(Cp3TableReader::number, Cp14TableReader::number)) {
+            assertEquals(expected, CaptureFieldValues.nullableValues(input.keys, input, setOf("absent"), number))
+        }
     }
     @Test fun zeroOcrTokensMapToTheirCellsWithoutBeingDropped() {
         for(raw in listOf("000","000.0")) {

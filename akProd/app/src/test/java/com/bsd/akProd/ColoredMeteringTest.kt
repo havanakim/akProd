@@ -9,7 +9,7 @@ class ColoredMeteringTest {
         val values=mapOf("SUCKBACK_1_PRESSURE" to "0","SUCKBACK_1_BACK_PRESSURE" to "")
         Cp3TableReader.validate(values,emptySet(),Cp3TableReader.METERING)
         val stored=CaptureFieldValues.nullableValues(Cp3TableReader.meteringLabels.keys,values,emptySet(),Cp3TableReader::number)
-        assertEquals("0",stored["SUCKBACK_1_PRESSURE"])
+        assertEquals("0.0",stored["SUCKBACK_1_PRESSURE"])
         assertNull(stored["SUCKBACK_1_BACK_PRESSURE"])
     }
     @Test fun ascendingMeteringHeadersDoNotCollectLowerPurgeNumbers() {
